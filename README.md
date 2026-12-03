@@ -1,0 +1,45 @@
+# Portainer Plus
+
+A custom integration forked from Home Assistant's built-in
+[Portainer](https://www.home-assistant.io/integrations/portainer) integration.
+It adds:
+
+- **Options to choose which Docker resources become devices.** Under
+  **Settings > Devices & services > Portainer Plus > Configure** you can turn
+  containers, stacks and volumes on or off. Endpoints are always added.
+  Volumes are off by default. When volumes are off, the slow volume disk-usage
+  request to Portainer is skipped too.
+- **Automatic removal of stale devices.** When a container, stack, volume or
+  endpoint is gone from Portainer, its device and entities are removed once it
+  has been missing for the *stale device removal delay* (10 minutes by default).
+  The delay keeps devices of containers that are briefly recreated, for example
+  by an image update. Turning a type off removes its devices right away.
+  You can turn the removal off with *Remove stale devices*; missing resources then stay
+  unavailable until you delete their device yourself.
+  Devices on an endpoint that is offline or timing out are kept.
+
+With all types turned on, everything else behaves like the built-in integration.
+
+## Installing
+
+With [HACS](https://hacs.xyz):
+
+1. In HACS, open the menu and select **Custom repositories**.
+2. Add `https://github.com/haids3/ha-portainer` with type **Integration**.
+3. Download **Portainer Plus** and restart Home Assistant.
+4. Add it under **Settings > Devices & services > Add integration > Portainer Plus**.
+
+Manually: copy `custom_components/portainer_plus` into your Home Assistant
+`config/custom_components/` folder and restart.
+
+It needs a recent Home Assistant version that ships `pyportainer` 1.0.49 or newer.
+
+It uses its own domain, so it can sit next to the built-in Portainer
+integration. Remove the built-in Portainer entry first, or both will poll
+Portainer and create duplicate entities (`sensor.x` and `sensor.x_2`).
+
+## License
+
+Based on the Portainer integration from
+[Home Assistant Core](https://github.com/home-assistant/core), licensed under
+the Apache License 2.0. See [LICENSE.md](LICENSE.md).
