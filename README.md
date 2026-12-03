@@ -43,3 +43,13 @@ Portainer and create duplicate entities (`sensor.x` and `sensor.x_2`).
 Based on the Portainer integration from
 [Home Assistant Core](https://github.com/home-assistant/core), licensed under
 the Apache License 2.0. See [LICENSE.md](LICENSE.md).
+
+## Development
+
+Tests use
+[pytest-homeassistant-custom-component](https://github.com/MatthewFlamm/pytest-homeassistant-custom-component):
+
+```bash
+pip install -r requirements_test.txt
+python -m pytest
+```
