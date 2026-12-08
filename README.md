@@ -44,6 +44,11 @@ Based on the Portainer integration from
 [Home Assistant Core](https://github.com/home-assistant/core), licensed under
 the Apache License 2.0. See [LICENSE.md](LICENSE.md).
 
+The images in `custom_components/portainer_plus/brand` are Portainer's logo,
+taken from the [Home Assistant brands](https://github.com/home-assistant/brands)
+repository. Portainer is a trademark of Portainer.io; this project is not
+affiliated with or endorsed by Portainer.io.
+
 ## Development
 
 Tests use
