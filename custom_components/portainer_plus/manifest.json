@@ -15,5 +15,5 @@
   "requirements": [
     "pyportainer==1.0.49"
   ],
-  "version": "0.1.0"
+  "version": "0.1.1"
 }
