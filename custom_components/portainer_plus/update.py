@@ -143,6 +143,8 @@ class PortainerContainerImageUpdateEntity(PortainerContainerEntity, UpdateEntity
     _attr_supported_features = (
         UpdateEntityFeature.INSTALL | UpdateEntityFeature.PROGRESS
     )
+    # Users unhide the containers whose updates they want to see
+    _attr_entity_registry_visible_default = False
 
     entity_description: PortainerContainerUpdateEntityDescription
 

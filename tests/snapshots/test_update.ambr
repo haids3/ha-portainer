@@ -15,7 +15,7 @@
     'entity_category': <EntityCategory.CONFIG: 'config'>,
     'entity_id': 'update.dashy_dashy_1_qgza68hnz4n1qvyz3iohynx05_image_update_available',
     'has_entity_name': True,
-    'hidden_by': None,
+    'hidden_by': <RegistryEntryHider.INTEGRATION: 'integration'>,
     'icon': None,
     'id': <ANY>,
     'labels': set({
@@ -77,7 +77,7 @@
     'entity_category': <EntityCategory.CONFIG: 'config'>,
     'entity_id': 'update.focused_einstein_image_update_available',
     'has_entity_name': True,
-    'hidden_by': None,
+    'hidden_by': <RegistryEntryHider.INTEGRATION: 'integration'>,
     'icon': None,
     'id': <ANY>,
     'labels': set({
@@ -139,7 +139,7 @@
     'entity_category': <EntityCategory.CONFIG: 'config'>,
     'entity_id': 'update.funny_chatelet_image_update_available',
     'has_entity_name': True,
-    'hidden_by': None,
+    'hidden_by': <RegistryEntryHider.INTEGRATION: 'integration'>,
     'icon': None,
     'id': <ANY>,
     'labels': set({
@@ -263,7 +263,7 @@
     'entity_category': <EntityCategory.CONFIG: 'config'>,
     'entity_id': 'update.practical_morse_image_update_available',
     'has_entity_name': True,
-    'hidden_by': None,
+    'hidden_by': <RegistryEntryHider.INTEGRATION: 'integration'>,
     'icon': None,
     'id': <ANY>,
     'labels': set({
@@ -325,7 +325,7 @@
     'entity_category': <EntityCategory.CONFIG: 'config'>,
     'entity_id': 'update.serene_banach_image_update_available',
     'has_entity_name': True,
-    'hidden_by': None,
+    'hidden_by': <RegistryEntryHider.INTEGRATION: 'integration'>,
     'icon': None,
     'id': <ANY>,
     'labels': set({
@@ -387,7 +387,7 @@
     'entity_category': <EntityCategory.CONFIG: 'config'>,
     'entity_id': 'update.stoic_turing_image_update_available',
     'has_entity_name': True,
-    'hidden_by': None,
+    'hidden_by': <RegistryEntryHider.INTEGRATION: 'integration'>,
     'icon': None,
     'id': <ANY>,
     'labels': set({

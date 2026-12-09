@@ -17,6 +17,11 @@ It adds:
   You can turn the removal off with *Remove stale devices*; missing resources then stay
   unavailable until you delete their device yourself.
   Devices on an endpoint that is offline or timing out are kept.
+- **Container update entities are hidden by default**, so container image
+  updates don't fill the Overview's Maintenance section. They still check for
+  new images and can install them. To show the ones you care about, select them
+  under **Settings > Entities** and choose **Unhide**. The Portainer server
+  update is always shown.
 
 With all types turned on, everything else behaves like the built-in integration.
 
