@@ -66,7 +66,14 @@ async def async_setup_entry(hass: HomeAssistant, entry: PortainerConfigEntry) ->
     )
     watcher = PortainerImageWatcher(client, interval=timedelta(hours=24))
 
-    coordinator = PortainerCoordinator(hass, entry, client)
+    actions_client = Portainer(
+        api_url=entry.data[CONF_URL],
+        api_key=entry.data[CONF_API_TOKEN],
+        session=session,
+        request_timeout=10,
+        max_retries=0,
+    )
+    coordinator = PortainerCoordinator(hass, entry, client, actions_client)
     coordinator.watcher = watcher
     await coordinator.async_config_entry_first_refresh()
 

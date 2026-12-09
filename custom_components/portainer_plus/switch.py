@@ -143,7 +143,7 @@ class PortainerContainerSwitch(PortainerContainerEntity, SwitchEntity):
         """Start (turn on) the container."""
         await _perform_action(
             self.coordinator,
-            self.entity_description.turn_on_fn(self.coordinator.portainer)(
+            self.entity_description.turn_on_fn(self.coordinator.actions)(
                 self.endpoint_id, self.container_data.container.id
             ),
         )
@@ -153,7 +153,7 @@ class PortainerContainerSwitch(PortainerContainerEntity, SwitchEntity):
         """Stop (turn off) the container."""
         await _perform_action(
             self.coordinator,
-            self.entity_description.turn_off_fn(self.coordinator.portainer)(
+            self.entity_description.turn_off_fn(self.coordinator.actions)(
                 self.endpoint_id, self.container_data.container.id
             ),
         )
@@ -175,7 +175,7 @@ class PortainerStackSwitch(PortainerStackEntity, SwitchEntity):
         """Start (turn on) the stack."""
         await _perform_action(
             self.coordinator,
-            self.entity_description.turn_on_fn(self.coordinator.portainer)(
+            self.entity_description.turn_on_fn(self.coordinator.actions)(
                 self.endpoint_id, self.stack_data.stack.id
             ),
         )
@@ -185,7 +185,7 @@ class PortainerStackSwitch(PortainerStackEntity, SwitchEntity):
         """Stop (turn off) the stack."""
         await _perform_action(
             self.coordinator,
-            self.entity_description.turn_off_fn(self.coordinator.portainer)(
+            self.entity_description.turn_off_fn(self.coordinator.actions)(
                 self.endpoint_id, self.stack_data.stack.id
             ),
         )

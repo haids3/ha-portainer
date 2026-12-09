@@ -15,7 +15,7 @@ from homeassistant.helpers import (
 )
 
 from .const import DOMAIN
-from .coordinator import PortainerConfigEntry
+from .coordinator import PortainerConfigEntry, PortainerContainerData
 
 
 class PortainerService(StrEnum):
@@ -102,11 +102,11 @@ def _async_get_endpoint_id(
 
 
 @callback
-def _async_get_container_and_endpoint_ids(
+def _async_get_container_and_endpoint_id(
     device: dr.AnyDeviceEntry,
     config_entry: PortainerConfigEntry,
-) -> tuple[int, str]:
-    """Get the endpoint ID and container ID from a container device entry."""
+) -> tuple[int, PortainerContainerData]:
+    """Get the endpoint ID and container data from a container device entry."""
     coordinator = config_entry.runtime_data
 
     for data in coordinator.data.values():
@@ -115,7 +115,7 @@ def _async_get_container_and_endpoint_ids(
                 DOMAIN,
                 f"{config_entry.entry_id}_{data.endpoint.id}_{container_name}",
             ) in device.identifiers:
-                return data.endpoint.id, container_data.container.id
+                return data.endpoint.id, container_data
 
     raise ServiceValidationError(
         translation_domain=DOMAIN,
@@ -130,7 +130,7 @@ async def prune_images(call: ServiceCall) -> None:
     endpoint_id = _async_get_endpoint_id(device, config_entry)
 
     await coordinator.async_call_portainer(
-        coordinator.portainer.images_prune(
+        coordinator.actions.images_prune(
             endpoint_id=endpoint_id,
             until=call.data.get(PortainerServiceArgument.UNTIL),
             dangling=call.data.get(PortainerServiceArgument.DANGLING, False),
@@ -145,7 +145,7 @@ async def prune_build_cache(call: ServiceCall) -> None:
     endpoint_id = _async_get_endpoint_id(device, config_entry)
 
     await coordinator.async_call_portainer(
-        coordinator.portainer.prune_build_cache(
+        coordinator.actions.prune_build_cache(
             endpoint_id,
             all_cache=call.data[PortainerServiceArgument.ALL],
             until=call.data.get(PortainerServiceArgument.UNTIL),
@@ -159,19 +159,25 @@ async def recreate_container(call: ServiceCall) -> None:
         call, call.data[PortainerServiceArgument.CONTAINER_DEVICE_ID]
     )
     coordinator = config_entry.runtime_data
-    endpoint_id, container_id = _async_get_container_and_endpoint_ids(
+    endpoint_id, container_data = _async_get_container_and_endpoint_id(
         device, config_entry
     )
     timeout: timedelta | None = call.data.get(PortainerServiceArgument.TIMEOUT)
 
-    await coordinator.async_call_portainer(
-        coordinator.portainer.container_recreate(
-            endpoint_id=endpoint_id,
-            container_id=container_id,
+    if call.data.get(PortainerServiceArgument.PULL_IMAGE, False):
+        recreate = coordinator.async_recreate_container(
+            endpoint_id,
+            container_data,
             **({"timeout": timeout} if timeout is not None else {}),
-            pull_image=call.data.get(PortainerServiceArgument.PULL_IMAGE, False),
-        ),
-    )
+        )
+    else:
+        recreate = coordinator.actions.container_recreate(
+            endpoint_id=endpoint_id,
+            container_id=container_data.container.id,
+            **({"timeout": timeout} if timeout is not None else {}),
+            pull_image=False,
+        )
+    await coordinator.async_call_portainer(recreate)
 
     await coordinator.async_request_refresh()
 

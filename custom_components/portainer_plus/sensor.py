@@ -35,6 +35,7 @@ from .entity import (
     PortainerStackEntity,
     PortainerVolumeEntity,
 )
+from .util import image_reference
 
 PARALLEL_UPDATES = 0
 
@@ -79,7 +80,7 @@ CONTAINER_SENSORS: tuple[PortainerContainerSensorEntityDescription, ...] = (
     PortainerContainerSensorEntityDescription(
         key="image",
         translation_key="image",
-        value_fn=lambda data: data.container.image,
+        value_fn=lambda data: image_reference(data.container, data.container_inspect),
     ),
     PortainerContainerSensorEntityDescription(
         key="image_version",

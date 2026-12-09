@@ -80,6 +80,28 @@ async def test_buttons_containers(
     assert len(method_mock.mock_calls) == pre_calls + 1
 
 
+async def test_button_recreate_pulls_image_by_name(
+    hass: HomeAssistant,
+    mock_portainer_client: AsyncMock,
+    mock_config_entry: MockConfigEntry,
+) -> None:
+    """Test recreate pulls the image the container was created from, not Portainer."""
+    await setup_integration(hass, mock_config_entry)
+
+    await hass.services.async_call(
+        BUTTON_DOMAIN,
+        SERVICE_PRESS,
+        {ATTR_ENTITY_ID: "button.practical_morse_recreate_container"},
+        blocking=True,
+    )
+
+    mock_portainer_client.image_pull.assert_called_once_with(1, "example-image:1.0")
+    mock_portainer_client.container_recreate.assert_called_once()
+    assert (
+        mock_portainer_client.container_recreate.call_args.kwargs["pull_image"] is False
+    )
+
+
 @pytest.mark.parametrize(
     ("exception", "client_method"),
     [

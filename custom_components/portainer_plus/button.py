@@ -50,7 +50,7 @@ class PortainerContainerButtonDescription(ButtonEntityDescription):
     """Class to describe a Portainer container button entity."""
 
     press_action: Callable[
-        [Portainer, int, str],
+        [PortainerCoordinator, int, PortainerContainerData],
         Coroutine[Any, Any, DockerContainer | None],
     ]
     available_fn: Callable[[PortainerContainerData], bool]
@@ -92,8 +92,8 @@ CONTAINER_BUTTONS: tuple[PortainerContainerButtonDescription, ...] = (
         device_class=ButtonDeviceClass.RESTART,
         entity_category=EntityCategory.CONFIG,
         press_action=(
-            lambda portainer, endpoint_id, container_id: portainer.restart_container(
-                endpoint_id, container_id
+            lambda coordinator, endpoint_id, data: (
+                coordinator.actions.restart_container(endpoint_id, data.container.id)
             )
         ),
         available_fn=lambda container: (
@@ -105,8 +105,8 @@ CONTAINER_BUTTONS: tuple[PortainerContainerButtonDescription, ...] = (
         translation_key="pause_container",
         entity_category=EntityCategory.CONFIG,
         press_action=(
-            lambda portainer, endpoint_id, container_id: portainer.pause_container(
-                endpoint_id, container_id
+            lambda coordinator, endpoint_id, data: coordinator.actions.pause_container(
+                endpoint_id, data.container.id
             )
         ),
         available_fn=lambda container: (
@@ -118,8 +118,8 @@ CONTAINER_BUTTONS: tuple[PortainerContainerButtonDescription, ...] = (
         translation_key="resume_container",
         entity_category=EntityCategory.CONFIG,
         press_action=(
-            lambda portainer, endpoint_id, container_id: portainer.unpause_container(
-                endpoint_id, container_id
+            lambda coordinator, endpoint_id, data: (
+                coordinator.actions.unpause_container(endpoint_id, data.container.id)
             )
         ),
         available_fn=lambda container: (
@@ -131,11 +131,8 @@ CONTAINER_BUTTONS: tuple[PortainerContainerButtonDescription, ...] = (
         translation_key="recreate_container",
         entity_category=EntityCategory.CONFIG,
         press_action=(
-            lambda portainer, endpoint_id, container_id: portainer.container_recreate(
-                endpoint_id=endpoint_id,
-                container_id=container_id,
-                timeout=timedelta(minutes=10),
-                pull_image=True,
+            lambda coordinator, endpoint_id, data: coordinator.async_recreate_container(
+                endpoint_id, data
             )
         ),
         available_fn=lambda container: (
@@ -148,8 +145,8 @@ CONTAINER_BUTTONS: tuple[PortainerContainerButtonDescription, ...] = (
         translation_key="kill_container",
         entity_category=EntityCategory.CONFIG,
         press_action=(
-            lambda portainer, endpoint_id, container_id: portainer.kill_container(
-                endpoint_id, container_id
+            lambda coordinator, endpoint_id, data: coordinator.actions.kill_container(
+                endpoint_id, data.container.id
             )
         ),
         available_fn=lambda container: (
@@ -269,7 +266,7 @@ class PortainerEndpointButton(PortainerEndpointEntity, PortainerBaseButton):
     async def _async_press_call(self) -> None:
         """Call the endpoint button press action."""
         await self.entity_description.press_action(
-            self.coordinator.portainer, self.device_id
+            self.coordinator.actions, self.device_id
         )
 
 
@@ -290,9 +287,7 @@ class PortainerContainerButton(PortainerContainerEntity, PortainerBaseButton):
     async def _async_press_call(self) -> None:
         """Call the container button press action."""
         await self.entity_description.press_action(
-            self.coordinator.portainer,
-            self.endpoint_id,
-            self.container_data.container.id,
+            self.coordinator, self.endpoint_id, self.container_data
         )
 
 
@@ -305,5 +300,5 @@ class PortainerStackButton(PortainerStackEntity, PortainerBaseButton):
     async def _async_press_call(self) -> None:
         """Call the stack button press action."""
         await self.entity_description.press_action(
-            self.coordinator.portainer, self.endpoint_id, self.stack_id
+            self.coordinator.actions, self.endpoint_id, self.stack_id
         )

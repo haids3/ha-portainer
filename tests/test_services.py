@@ -256,7 +256,8 @@ async def test_service_requires_admin(
                 PortainerServiceArgument.TIMEOUT: timedelta(minutes=12),
                 PortainerServiceArgument.PULL_IMAGE: True,
             },
-            {"pull_image": True, "timeout": timedelta(minutes=12)},
+            # The image is pulled by name first, so Portainer does not pull it
+            {"pull_image": False, "timeout": timedelta(minutes=12)},
         ),
     ],
     ids=["no optional", "with duration", "with duration and pull_image"],
@@ -289,6 +290,32 @@ async def test_service_recreate_container(
         endpoint_id=TEST_ENDPOINT_ID,
         container_id=TEST_CONTAINER_ID,
         **extra_expected_kwargs,
+    )
+
+
+async def test_service_recreate_container_pulls_image_by_name(
+    hass: HomeAssistant,
+    device_registry: DeviceRegistry,
+    mock_portainer_client: AsyncMock,
+    mock_config_entry: MockConfigEntry,
+) -> None:
+    """Test recreating with a pull pulls the image the container was created from."""
+    await setup_integration(hass, mock_config_entry)
+    container = device_registry.async_get_device_by_identifier(
+        (DOMAIN, TEST_CONTAINER_DEVICE_IDENTIFIER), mock_config_entry.entry_id
+    )
+    assert container is not None
+    await hass.services.async_call(
+        DOMAIN,
+        PortainerService.RECREATE_CONTAINER,
+        {
+            PortainerServiceArgument.CONTAINER_DEVICE_ID: container.id,
+            PortainerServiceArgument.PULL_IMAGE: True,
+        },
+        blocking=True,
+    )
+    mock_portainer_client.image_pull.assert_called_once_with(
+        TEST_ENDPOINT_ID, "example-image:1.0"
     )
 
 

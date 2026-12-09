@@ -15,6 +15,7 @@ from pyportainer.models.stacks import Stack
 import pytest
 from syrupy.assertion import SnapshotAssertion
 
+from custom_components import portainer_plus
 from custom_components.portainer_plus.const import DOMAIN
 from custom_components.portainer_plus.coordinator import DEFAULT_SCAN_INTERVAL
 from homeassistant.config_entries import ConfigEntryState
@@ -202,6 +203,21 @@ async def test_unload_entry(
 
     assert mock_config_entry.state == ConfigEntryState.NOT_LOADED
     mock_portainer_watcher.stop.assert_called_once()
+
+
+@pytest.mark.usefixtures("mock_portainer_client")
+async def test_actions_are_not_retried(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+) -> None:
+    """Test container actions use a client that does not retry failed requests."""
+    await setup_integration(hass, mock_config_entry)
+
+    # A retried recreate stops and starts the container again each time
+    assert any(
+        call.kwargs.get("max_retries") == 0
+        for call in portainer_plus.Portainer.call_args_list
+    )
 
 
 async def test_watcher_start_stop(

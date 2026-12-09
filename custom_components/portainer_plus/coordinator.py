@@ -13,6 +13,7 @@ from typing import Any, override
 from pyportainer import (
     DockerContainerState,
     EndpointStatus,
+    ImagePullProgress,
     Portainer,
     PortainerAuthenticationError,
     PortainerConnectionError,
@@ -61,11 +62,13 @@ from .const import (
     DEFAULT_STALE_DEVICE_GRACE,
     DOMAIN,
 )
-from .util import sanitize_container_name
+from .util import image_reference, sanitize_container_name
 
 type PortainerConfigEntry = ConfigEntry[PortainerCoordinator]
 
 _LOGGER = logging.getLogger(__name__)
+
+DEFAULT_RECREATE_TIMEOUT = timedelta(minutes=10)
 
 DEFAULT_SCAN_INTERVAL = timedelta(seconds=60)
 DEFAULT_DF_SCAN_INTERVAL = timedelta(minutes=30)
@@ -255,9 +258,13 @@ class PortainerCoordinator(
         hass: HomeAssistant,
         config_entry: PortainerConfigEntry,
         portainer: Portainer,
+        actions: Portainer | None = None,
     ) -> None:
         """Initialize."""
         super().__init__(hass, config_entry, portainer)
+        # For actions, whose failed requests must not be repeated: each retry of a
+        # recreate stops and restarts the container again
+        self.actions = actions or portainer
         self._image_cache: dict[
             tuple[int, str], tuple[float, LocalImageInformation]
         ] = {}
@@ -408,7 +415,11 @@ class PortainerCoordinator(
                     container_inspect = container_inspects[container_name]
                     local_image = local_images[container_name]
 
-                    image_status = await self._get_image_status(endpoint.id, container)
+                    image_status = await self._get_image_status(
+                        endpoint.id,
+                        container,
+                        image_reference(container, container_inspect),
+                    )
 
                     # Check if container belongs to a stack via docker compose label
                     stack_name: str | None = (
@@ -846,6 +857,66 @@ class PortainerCoordinator(
             if self._volume_identifier(*key) not in removed_identifiers
         }
 
+    async def async_recreate_container(
+        self,
+        endpoint_id: int,
+        container_data: PortainerContainerData,
+        on_progress: Callable[[int | None], None] | None = None,
+        timeout: timedelta = DEFAULT_RECREATE_TIMEOUT,
+    ) -> None:
+        """Pull the image of a container, then recreate the container with it.
+
+        Portainer pulls the image the container reports, which it cannot do once
+        Docker reports a bare image ID, so the image is pulled by the name the
+        container was created from instead.
+        """
+        config = container_data.container_inspect.config
+        pulled = bool(
+            config
+            and config.image
+            and await self._async_pull_image(endpoint_id, config.image, on_progress)
+        )
+        await self.actions.container_recreate(
+            endpoint_id=endpoint_id,
+            container_id=container_data.container.id,
+            timeout=timeout,
+            pull_image=not pulled,
+        )
+
+    async def _async_pull_image(
+        self,
+        endpoint_id: int,
+        image: str,
+        on_progress: Callable[[int | None], None] | None,
+    ) -> bool:
+        """Pull an image, reporting its progress in percent.
+
+        Return False when Portainer has to pull it instead, for example from a
+        private registry, whose credentials Portainer only adds to its own pulls.
+        """
+        progress = ImagePullProgress()
+        try:
+            async with asyncio.timeout(DEFAULT_RECREATE_TIMEOUT.total_seconds()):
+                async for event in self.actions.image_pull(endpoint_id, image):
+                    percentage = int(progress.update(event))
+                    if on_progress is not None:
+                        on_progress(percentage)
+        except TimeoutError as err:
+            raise HomeAssistantError(
+                translation_domain=DOMAIN,
+                translation_key="timeout_connect",
+            ) from err
+        except PortainerAuthenticationError, PortainerTimeoutError:
+            raise
+        except PortainerError as err:
+            _LOGGER.debug("Letting Portainer pull %s instead: %s", image, err)
+            if on_progress is not None:
+                on_progress(None)
+            return False
+        if on_progress is not None:
+            on_progress(100)
+        return True
+
     async def _get_local_image(
         self, endpoint_id: int, image: str
     ) -> LocalImageInformation:
@@ -872,7 +943,7 @@ class PortainerCoordinator(
         return local_image
 
     async def _get_image_status(
-        self, endpoint_id: int, container: DockerContainer
+        self, endpoint_id: int, container: DockerContainer, image: str | None
     ) -> PortainerImageUpdateStatus | None:
         """Return the image update status, checking containers the watcher has not seen."""
         if self.watcher is None:
@@ -881,16 +952,17 @@ class PortainerCoordinator(
         if result := self.watcher.results.get((endpoint_id, container.id)):
             return result.status
 
-        # A recreated container gets a new ID, which the watcher only picks up on
-        # its next run. Check its image now instead of reporting unknown until then.
+        # The watcher has no result for a container it has not seen yet, as a
+        # recreated one gets a new ID, or whose image Docker reports as a bare ID,
+        # which the registry cannot look up. Check its image by name instead.
         if (
             self.watcher.last_check is None
             or container.state != DockerContainerState.RUNNING
-            or not container.image
+            or not image
         ):
             return None
 
-        cache_key = (endpoint_id, container.image)
+        cache_key = (endpoint_id, image)
         if cached := self._image_status_cache.get(cache_key):
             cached_at, image_status = cached
             if cached_at >= self.watcher.last_check:
@@ -898,12 +970,12 @@ class PortainerCoordinator(
 
         try:
             image_status = await self.portainer.container_image_status(
-                endpoint_id, container.image
+                endpoint_id, image
             )
         except PortainerError as err:
             _LOGGER.debug(
                 "Failed to check image %s on endpoint %d: %s",
-                container.image,
+                image,
                 endpoint_id,
                 err,
             )

@@ -308,7 +308,7 @@ async def test_update_install_pull_timeout(
 
     with (
         patch(
-            "custom_components.portainer_plus.update.DEFAULT_RECREATE_TIMEOUT",
+            "custom_components.portainer_plus.coordinator.DEFAULT_RECREATE_TIMEOUT",
             timedelta(0),
         ),
         pytest.raises(HomeAssistantError) as err,
@@ -529,6 +529,53 @@ async def test_update_recreated_container(
     await hass.async_block_till_done(wait_background_tasks=True)
 
     mock_portainer_client.container_image_status.assert_called_once()
+
+
+async def test_update_container_image_reported_as_id(
+    hass: HomeAssistant,
+    mock_portainer_client: AsyncMock,
+    mock_portainer_watcher: MagicMock,
+    mock_config_entry: MockConfigEntry,
+) -> None:
+    """Test a container whose image Docker reports as a bare ID is checked by name."""
+    await _watch_all_containers(hass, mock_portainer_watcher)
+    containers = cast(
+        list[dict[str, Any]],
+        load_json_array_fixture("containers.json"),
+    )
+    container = next(
+        container for container in containers if "/funny_chatelet" in container["Names"]
+    )
+    # Docker reports the ID once the tag moved to a newer image, which the
+    # watcher cannot look up in the registry, so it has no result
+    container["Image"] = container["ImageID"]
+    del mock_portainer_watcher.results[(1, container["Id"])]
+    mock_portainer_client.get_containers.return_value = [
+        DockerContainer.from_dict(container) for container in containers
+    ]
+    mock_portainer_client.container_image_status.return_value = (
+        PortainerImageUpdateStatus(
+            update_available=False,
+            local_digest="sha256:newdigest123456789",
+            registry_digest="sha256:newdigest123456789",
+        )
+    )
+
+    with patch(
+        "custom_components.portainer_plus._PLATFORMS",
+        [Platform.SENSOR, Platform.UPDATE],
+    ):
+        await setup_integration(hass, mock_config_entry)
+
+    mock_portainer_client.container_image_status.assert_called_once_with(
+        1, CONFIG_IMAGE
+    )
+    state = hass.states.get(ENTITY_ID)
+    assert state is not None
+    assert state.state == STATE_ON
+    state = hass.states.get("sensor.funny_chatelet_image")
+    assert state is not None
+    assert state.state == CONFIG_IMAGE
 
 
 async def test_update_recreated_container_before_watcher_ran(
