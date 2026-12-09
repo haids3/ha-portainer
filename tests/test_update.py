@@ -396,7 +396,7 @@ async def test_update_installed_version_without_repo_digest(
     mock_config_entry: MockConfigEntry,
     repo_digests: list[str] | None,
 ) -> None:
-    """Test an image that was never pulled from a registry has no installed version."""
+    """Test an image without a repo digest falls back to its image ID."""
     mock_portainer_client.get_image.return_value.repo_digests = repo_digests
 
     with patch(
@@ -407,7 +407,8 @@ async def test_update_installed_version_without_repo_digest(
 
     state = hass.states.get(ENTITY_ID)
     assert state is not None
-    assert state.attributes[ATTR_INSTALLED_VERSION] is None
+    assert state.attributes[ATTR_INSTALLED_VERSION] == "sha256:ec3f0931a6e6"
+    assert state.state == STATE_ON
 
 
 async def test_update_using_cache(

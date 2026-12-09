@@ -49,10 +49,9 @@ CONTAINER_IMAGE: tuple[PortainerContainerUpdateEntityDescription] = (
         key="container_image_update",
         translation_key="container_image_update",
         entity_category=EntityCategory.CONFIG,
-        installed_version=lambda data: (
-            _short_digest(data.repo_digests[0].partition("@")[2])
-            if data.repo_digests
-            else None
+        # Images orphaned by a newer pull lose their repo digest, fall back to the ID
+        installed_version=lambda data: _short_digest(
+            data.repo_digests[0].partition("@")[2] if data.repo_digests else data.id
         ),
         latest_version=lambda data: (
             _short_digest(digest)
