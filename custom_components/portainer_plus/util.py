@@ -1,5 +1,6 @@
 """Utility functions for the Portainer integration."""
 
+from aiohttp import ClientError, ClientResponse, ClientResponseError
 from pyportainer.models.docker import DockerContainer
 from pyportainer.models.docker_inspect import DockerInspect
 
@@ -20,3 +21,38 @@ def image_reference(container: DockerContainer, inspect: DockerInspect) -> str |
         if image and not image.startswith("sha256:"):
             return image
     return container.image
+
+
+async def async_raise_for_status(response: ClientResponse) -> None:
+    """Raise for a failed request, with the reason Portainer or Docker gave.
+
+    Pyportainer only keeps the HTTP status, such as "Internal Server Error".
+    """
+    if response.ok:
+        return
+    message = response.reason or f"HTTP {response.status}"
+    try:
+        body = await response.json(content_type=None)
+    except (ClientError, ValueError):
+        body = None
+    if isinstance(body, dict):
+        # Portainer adds details to its own errors, Docker only sends a message
+        message = (
+            ": ".join(
+                str(body[key]) for key in ("message", "details") if body.get(key)
+            )
+            or message
+        )
+    raise ClientResponseError(
+        response.request_info,
+        response.history,
+        status=response.status,
+        message=message,
+        headers=response.headers,
+    )
+
+
+def error_reason(error: Exception) -> str:
+    """Return why a request failed, without the request pyportainer adds to it."""
+    cause = error.__cause__
+    return cause.message if isinstance(cause, ClientResponseError) else str(error)

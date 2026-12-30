@@ -2,7 +2,8 @@
 
 from abc import abstractmethod
 import asyncio
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Generator
+from contextlib import contextmanager
 import dataclasses
 from dataclasses import dataclass
 from datetime import datetime, timedelta
@@ -10,6 +11,7 @@ import logging
 import time
 from typing import Any, override
 
+from aiohttp import ClientResponseError
 from pyportainer import (
     DockerContainerState,
     EndpointStatus,
@@ -62,7 +64,19 @@ from .const import (
     DEFAULT_STALE_DEVICE_GRACE,
     DOMAIN,
 )
-from .util import image_reference, sanitize_container_name
+from .rebuild import (
+    ContainerAutoRemovedError,
+    ContainerNeededError,
+    ContainerRebuildError,
+    ContainerRebuilder,
+    NetworkContainerDownError,
+    ReconnectError,
+    SharedNetworkUnavailableError,
+    container_name,
+    shares_container_network,
+    temporary_names,
+)
+from .util import error_reason, image_reference, sanitize_container_name
 
 type PortainerConfigEntry = ConfigEntry[PortainerCoordinator]
 
@@ -130,6 +144,57 @@ class PortainerVolumeData:
     """Volume data held by the Portainer coordinator."""
 
     volume: DockerVolume
+
+
+@contextmanager
+def _map_rebuild_errors(container_data: PortainerContainerData) -> Generator[None]:
+    """Map the errors of rebuilding containers to HomeAssistantError."""
+    placeholders = {
+        "container": sanitize_container_name(container_data.container.names[0])
+    }
+    try:
+        yield
+    except SharedNetworkUnavailableError as err:
+        translation_key = "shared_network_unavailable"
+        error: Exception = err
+    except (ContainerNeededError, ContainerAutoRemovedError) as err:
+        translation_key = (
+            "container_needed"
+            if isinstance(err, ContainerNeededError)
+            else "container_auto_removed"
+        )
+        placeholders["stopped_container"] = str(err)
+        error = err
+    except ContainerRebuildError as err:
+        translation_key = "rebuild_failed"
+        placeholders["error"] = error_reason(err.error)
+        if err.restore_error is not None:
+            translation_key = "rebuild_not_restored"
+            placeholders["restore_error"] = error_reason(err.restore_error)
+        error = err
+    except NetworkContainerDownError as err:
+        translation_key = "network_container_down"
+        placeholders["containers"] = ", ".join(err.containers)
+        placeholders["error"] = (
+            error_reason(err.error) if err.error else "it stopped after it started"
+        )
+        error = err
+    except ReconnectError as err:
+        translation_key = "reconnect_failed"
+        placeholders["failures"] = "; ".join(
+            f"{name}: {reason}" for name, reason in err.failures.items()
+        )
+        if err.error is not None:
+            translation_key = "reconnect_failed_not_recreated"
+            placeholders["error"] = error_reason(err.error)
+        error = err
+    else:
+        return
+    raise HomeAssistantError(
+        translation_domain=DOMAIN,
+        translation_key=translation_key,
+        translation_placeholders=placeholders,
+    ) from error
 
 
 class PortainerBaseCoordinator[_DataT](DataUpdateCoordinator[_DataT]):
@@ -230,15 +295,25 @@ class PortainerBaseCoordinator[_DataT](DataUpdateCoordinator[_DataT]):
                 translation_domain=DOMAIN,
                 translation_key="invalid_auth",
             ) from err
-        except PortainerConnectionError as err:
-            raise HomeAssistantError(
-                translation_domain=DOMAIN,
-                translation_key="cannot_connect",
-            ) from err
         except PortainerTimeoutError as err:
             raise HomeAssistantError(
                 translation_domain=DOMAIN,
                 translation_key="timeout_connect",
+            ) from err
+        except PortainerError as err:
+            # Portainer answers with an error when Docker refuses something, which
+            # pyportainer raises as a connection error too
+            if isinstance(err, PortainerConnectionError) and not isinstance(
+                err.__cause__, ClientResponseError
+            ):
+                raise HomeAssistantError(
+                    translation_domain=DOMAIN,
+                    translation_key="cannot_connect",
+                ) from err
+            raise HomeAssistantError(
+                translation_domain=DOMAIN,
+                translation_key="request_failed",
+                translation_placeholders={"error": error_reason(err)},
             ) from err
 
 
@@ -274,6 +349,9 @@ class PortainerCoordinator(
         self._event_listeners: dict[int, PortainerEventListener] = {}
         self._event_listeners_enabled = False
         self._container_ids_by_endpoint: dict[int, dict[str, str]] = {}
+        # Names containers only have while they are rebuilt, by endpoint
+        self._temporary_names: set[tuple[int, str]] = set()
+        self._rebuild_lock = asyncio.Lock()
         # Last successful fetch per endpoint, kept across timed-out polls
         self._last_endpoint_data: dict[int, PortainerCoordinatorData] = {}
 
@@ -331,6 +409,12 @@ class PortainerCoordinator(
                     self.portainer.docker_version(endpoint.id),
                     self.portainer.docker_info(endpoint.id),
                 )
+                containers = [
+                    container
+                    for container in containers
+                    if (endpoint.id, sanitize_container_name(container.names[0]))
+                    not in self._temporary_names
+                ]
                 # The verbose volume disk usage call is slow, skip it when unused
                 docker_system_df: DockerSystemDF | None = None
                 volumes: list[DockerVolume] = []
@@ -863,36 +947,109 @@ class PortainerCoordinator(
         container_data: PortainerContainerData,
         on_progress: Callable[[int | None], None] | None = None,
         timeout: timedelta = DEFAULT_RECREATE_TIMEOUT,
+        pull_image: bool = True,
     ) -> None:
         """Pull the image of a container, then recreate the container with it.
 
         Portainer pulls the image the container reports, which it cannot do once
         Docker reports a bare image ID, so the image is pulled by the name the
         container was created from instead.
+
+        Portainer cannot recreate containers that share the network of another one,
+        so those are rebuilt here. Without Portainer's recreate, there is no other
+        way to pull their image either. Containers that use the network of the
+        recreated container are connected to it again.
         """
+        container_id = container_data.container.id
+        rebuild = shares_container_network(container_data.container_inspect)
+        rebuilder = ContainerRebuilder(self.actions, endpoint_id, timeout)
+        with _map_rebuild_errors(container_data):
+            if rebuild:
+                await rebuilder.async_check_replaceable(container_id)
+            has_network_users = bool(await rebuilder.async_network_users(container_id))
+
         config = container_data.container_inspect.config
         pulled = bool(
-            config
+            pull_image
+            and config
             and config.image
-            and await self._async_pull_image(endpoint_id, config.image, on_progress)
+            and await self._async_pull_image(
+                endpoint_id, config.image, on_progress, can_fall_back=not rebuild
+            )
         )
-        await self.actions.container_recreate(
-            endpoint_id=endpoint_id,
-            container_id=container_data.container.id,
-            timeout=timeout,
-            pull_image=not pulled,
+
+        async def recreate() -> None:
+            if rebuild:
+                await rebuilder.async_rebuild(container_id)
+                return
+            await self.actions.container_recreate(
+                endpoint_id=endpoint_id,
+                container_id=container_id,
+                timeout=timeout,
+                pull_image=pull_image and not pulled,
+            )
+
+        if not rebuild and not has_network_users:
+            await recreate()
+            return
+        # Stopping halfway, for example when an automation is restarted, would leave
+        # containers stopped
+        await asyncio.shield(
+            self.hass.async_create_task(
+                self._async_recreate_shared_network(
+                    endpoint_id, container_data, rebuilder, recreate
+                ),
+                "portainer_plus_recreate_shared_network",
+            )
         )
+
+    async def _async_recreate_shared_network(
+        self,
+        endpoint_id: int,
+        container_data: PortainerContainerData,
+        rebuilder: ContainerRebuilder,
+        recreate: Callable[[], Awaitable[None]],
+    ) -> None:
+        """Recreate a container that shares its network with others."""
+        container_id = container_data.container.id
+        # Two at a time could work on the same containers
+        async with self._rebuild_lock:
+            with _map_rebuild_errors(container_data):
+                network_users = await rebuilder.async_network_users(container_id)
+                self._temporary_names = {
+                    (endpoint_id, temporary_name)
+                    for name in (
+                        sanitize_container_name(container_data.container.names[0]),
+                        *(
+                            container_name(user)
+                            for group in network_users
+                            for user in group
+                        ),
+                    )
+                    for temporary_name in temporary_names(name)
+                }
+                try:
+                    if network_users:
+                        await rebuilder.async_recreate_network_container(
+                            container_id, network_users, recreate
+                        )
+                    else:
+                        await recreate()
+                finally:
+                    self._temporary_names = set()
 
     async def _async_pull_image(
         self,
         endpoint_id: int,
         image: str,
         on_progress: Callable[[int | None], None] | None,
+        can_fall_back: bool,
     ) -> bool:
         """Pull an image, reporting its progress in percent.
 
         Return False when Portainer has to pull it instead, for example from a
         private registry, whose credentials Portainer only adds to its own pulls.
+        Raise the error if Portainer cannot do that.
         """
         progress = ImagePullProgress()
         try:
@@ -909,6 +1066,8 @@ class PortainerCoordinator(
         except PortainerAuthenticationError, PortainerTimeoutError:
             raise
         except PortainerError as err:
+            if not can_fall_back:
+                raise
             _LOGGER.debug("Letting Portainer pull %s instead: %s", image, err)
             if on_progress is not None:
                 on_progress(None)

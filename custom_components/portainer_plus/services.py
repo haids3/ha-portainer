@@ -164,20 +164,14 @@ async def recreate_container(call: ServiceCall) -> None:
     )
     timeout: timedelta | None = call.data.get(PortainerServiceArgument.TIMEOUT)
 
-    if call.data.get(PortainerServiceArgument.PULL_IMAGE, False):
-        recreate = coordinator.async_recreate_container(
+    await coordinator.async_call_portainer(
+        coordinator.async_recreate_container(
             endpoint_id,
             container_data,
             **({"timeout": timeout} if timeout is not None else {}),
+            pull_image=call.data.get(PortainerServiceArgument.PULL_IMAGE, False),
         )
-    else:
-        recreate = coordinator.actions.container_recreate(
-            endpoint_id=endpoint_id,
-            container_id=container_data.container.id,
-            **({"timeout": timeout} if timeout is not None else {}),
-            pull_image=False,
-        )
-    await coordinator.async_call_portainer(recreate)
+    )
 
     await coordinator.async_request_refresh()
 

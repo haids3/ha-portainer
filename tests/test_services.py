@@ -246,10 +246,10 @@ async def test_service_requires_admin(
 @pytest.mark.parametrize(
     ("call_arguments", "extra_expected_kwargs"),
     [
-        ({}, {"pull_image": False}),
+        ({}, {"pull_image": False, "timeout": timedelta(minutes=10)}),
         (
-            {PortainerServiceArgument.TIMEOUT: timedelta(minutes=10)},
-            {"pull_image": False, "timeout": timedelta(minutes=10)},
+            {PortainerServiceArgument.TIMEOUT: timedelta(minutes=7)},
+            {"pull_image": False, "timeout": timedelta(minutes=7)},
         ),
         (
             {

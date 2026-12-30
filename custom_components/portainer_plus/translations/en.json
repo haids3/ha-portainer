@@ -254,11 +254,38 @@
     "cannot_connect": {
       "message": "An error occurred while trying to connect to the Portainer instance."
     },
+    "container_auto_removed": {
+      "message": "This would stop {stopped_container}, which Docker removes as soon as it stops, so nothing was changed."
+    },
+    "container_needed": {
+      "message": "This would stop {stopped_container}, which Portainer Plus needs to finish the job, so nothing was changed. Run docker compose pull and docker compose up -d in the folder of its stack instead."
+    },
     "invalid_auth": {
       "message": "An error occurred while trying to authenticate."
     },
     "invalid_target": {
       "message": "Invalid device targeted."
+    },
+    "network_container_down": {
+      "message": "{container} isn't running after it was recreated, so these containers lost its network: {containers}. Get {container} running, then run docker compose up -d in the folder of its stack to connect them again. Reason: {error}"
+    },
+    "rebuild_failed": {
+      "message": "Could not rebuild {container}, so its old container was put back: {error}"
+    },
+    "rebuild_not_restored": {
+      "message": "Could not rebuild {container}: {error}. Its old container could not be fully put back either, so check {container} and {container}-old in Portainer: {restore_error}"
+    },
+    "reconnect_failed": {
+      "message": "{container} was recreated, but not all containers that use its network could be connected to it again. Run docker compose up -d in the folder of its stack. {failures}"
+    },
+    "reconnect_failed_not_recreated": {
+      "message": "{container} could not be recreated: {error}. It was restarted, and not all containers that use its network could be connected to it again: {failures}"
+    },
+    "request_failed": {
+      "message": "Portainer could not complete the request: {error}"
+    },
+    "shared_network_unavailable": {
+      "message": "{container} uses the network of a container that was removed or is not running, so it was left as it is. Run docker compose up -d in the folder of its stack to connect it again."
     },
     "timeout_connect": {
       "message": "A timeout occurred while trying to connect to the Portainer instance."

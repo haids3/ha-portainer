@@ -22,6 +22,17 @@ It adds:
   new images and can install them. To show the ones you care about, select them
   under **Settings > Entities** and choose **Unhide**. The Portainer server
   update is always shown.
+- **Updates work for containers that share another container's network**, such as
+  `network_mode: service:tailscale` in a compose file. Portainer's own recreate
+  fails for those, so they are rebuilt step by step instead. The old container is
+  only removed once the new one runs, and is put back if anything fails.
+- **Updating the container whose network is shared reconnects the others.** They
+  would lose their network otherwise, so they are rebuilt from the image they
+  already had. They are briefly down together. This is refused, without changing
+  anything, when it would stop Portainer or Home Assistant: use
+  `docker compose pull` and `docker compose up -d` for that stack. Only
+  restarting the container whose network is shared still disconnects the others.
+- **Failed actions show the reason** that Portainer or Docker gave.
 
 With all types turned on, everything else behaves like the built-in integration.
 

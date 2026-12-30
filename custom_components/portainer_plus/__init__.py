@@ -33,6 +33,7 @@ from .coordinator import (
     PortainerSystemVersionCoordinator,
 )
 from .services import async_setup_services
+from .util import async_raise_for_status
 
 _PLATFORMS: list[Platform] = [
     Platform.BINARY_SENSOR,
@@ -54,7 +55,9 @@ async def async_setup_entry(hass: HomeAssistant, entry: PortainerConfigEntry) ->
     """Set up Portainer from a config entry."""
 
     session = async_create_clientsession(
-        hass=hass, verify_ssl=entry.data[CONF_VERIFY_SSL]
+        hass=hass,
+        verify_ssl=entry.data[CONF_VERIFY_SSL],
+        raise_for_status=async_raise_for_status,
     )
 
     client = Portainer(
