@@ -5,7 +5,11 @@ from pyportainer import Portainer
 from pyportainer.exceptions import PortainerConnectionError
 import pytest
 
-from custom_components.portainer_plus.util import async_raise_for_status, error_reason
+from custom_components.portainer_plus.util import (
+    async_raise_for_status,
+    error_reason,
+    with_tag,
+)
 from pytest_aiohttp import AiohttpServer
 
 
@@ -55,3 +59,20 @@ async def test_error_reason(
 
     assert isinstance(err.value.__cause__, ClientResponseError)
     assert error_reason(err.value) == reason
+
+
+@pytest.mark.parametrize(
+    ("image", "expected"),
+    [
+        ("rogerfar/rdtclient", "rogerfar/rdtclient:latest"),
+        ("ubuntu", "ubuntu:latest"),
+        ("localhost:5000/demo", "localhost:5000/demo:latest"),
+        ("localhost:5000/demo:v1", "localhost:5000/demo:v1"),
+        ("ghcr.io/immich-app/immich-server:release",) * 2,
+        ("valkey/valkey@sha256:a137a2b60aca",) * 2,
+        ("valkey/valkey:8@sha256:a137a2b60aca",) * 2,
+    ],
+)
+def test_with_tag(image: str, expected: str) -> None:
+    """Test only names without a tag or digest get one."""
+    assert with_tag(image) == expected

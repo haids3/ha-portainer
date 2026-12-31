@@ -3,6 +3,7 @@
 import asyncio
 from collections.abc import AsyncGenerator
 from datetime import timedelta
+import time
 from typing import Any, cast
 from unittest.mock import AsyncMock, MagicMock, patch
 
@@ -220,9 +221,7 @@ async def test_update_install_without_config_image(
     mock_config_entry: MockConfigEntry,
 ) -> None:
     """Test Portainer pulls the image itself when the container has no image."""
-    inspect = cast(
-        dict[str, Any], load_json_value_fixture("container_inspect.json")
-    )
+    inspect = cast(dict[str, Any], load_json_value_fixture("container_inspect.json"))
     del inspect["Config"]
     mock_portainer_client.inspect_container.return_value = DockerInspect.from_dict(
         inspect
@@ -417,33 +416,65 @@ async def test_update_using_cache(
     mock_portainer_watcher: MagicMock,
     mock_config_entry: MockConfigEntry,
 ) -> None:
-    """Test that the update entity uses the cache and doesn't call the API."""
-    mock_portainer_watcher.last_check = 1234
-
-    with (
-        patch(
-            "custom_components.portainer_plus.coordinator.time.monotonic",
-            return_value=1235.0,
-        ),
-        patch(
-            "custom_components.portainer_plus._PLATFORMS",
-            [Platform.UPDATE],
-        ),
+    """Test local images are only fetched again after the watcher checked again."""
+    # The watcher keeps the wall clock time of its last check
+    mock_portainer_watcher.last_check = time.time() - 60
+    with patch(
+        "custom_components.portainer_plus._PLATFORMS",
+        [Platform.UPDATE],
     ):
         await setup_integration(hass, mock_config_entry)
 
-    # Reset call counts, since it needs to be measured what happens in this sequence
     mock_portainer_client.get_image.reset_mock()
+    await mock_config_entry.runtime_data.async_refresh()
+    mock_portainer_client.get_image.assert_not_called()
 
-    # Trigger a refresh, but it should use the cache
+    mock_portainer_watcher.last_check = time.time() + 60
+    await mock_config_entry.runtime_data.async_refresh()
+    mock_portainer_client.get_image.assert_called()
+
+
+async def test_update_install_untagged_image(
+    hass: HomeAssistant,
+    mock_portainer_client: AsyncMock,
+    mock_config_entry: MockConfigEntry,
+) -> None:
+    """Test an image without a tag isn't pulled with all of its tags."""
+    inspect = cast(dict[str, Any], load_json_value_fixture("container_inspect.json"))
+    inspect["Config"]["Image"] = "rogerfar/rdtclient"
+    mock_portainer_client.inspect_container.return_value = DockerInspect.from_dict(
+        inspect
+    )
+    with patch(
+        "custom_components.portainer_plus._PLATFORMS",
+        [Platform.UPDATE],
+    ):
+        await setup_integration(hass, mock_config_entry)
+
     await hass.services.async_call(
-        "update",
-        "install",
-        {"entity_id": ENTITY_ID},
-        blocking=True,
+        "update", "install", {"entity_id": ENTITY_ID}, blocking=True
     )
 
-    mock_portainer_client.get_image.assert_not_called()
+    mock_portainer_client.image_pull.assert_called_once_with(
+        1, "rogerfar/rdtclient:latest"
+    )
+
+
+async def test_update_image_removed(
+    hass: HomeAssistant,
+    mock_portainer_client: AsyncMock,
+    mock_config_entry: MockConfigEntry,
+) -> None:
+    """Test a container whose image was removed by force shows the image ID."""
+    mock_portainer_client.get_image.side_effect = PortainerNotFoundError("no image")
+    with patch(
+        "custom_components.portainer_plus._PLATFORMS",
+        [Platform.UPDATE],
+    ):
+        await setup_integration(hass, mock_config_entry)
+
+    assert (state := hass.states.get(ENTITY_ID))
+    assert state.attributes[ATTR_INSTALLED_VERSION] == "sha256:72297848456d"
 
 
 async def _watch_all_containers(hass: HomeAssistant, watcher: MagicMock) -> None:

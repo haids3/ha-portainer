@@ -24,6 +24,7 @@ from pyportainer import (
     PortainerEventListenerResult,
     PortainerTimeoutError,
 )
+from pyportainer.exceptions import PortainerNotFoundError
 from pyportainer.models.docker import (
     DockerContainer,
     DockerContainerStats,
@@ -76,7 +77,7 @@ from .rebuild import (
     shares_container_network,
     temporary_names,
 )
-from .util import error_reason, image_reference, sanitize_container_name
+from .util import error_reason, image_reference, sanitize_container_name, with_tag
 
 type PortainerConfigEntry = ConfigEntry[PortainerCoordinator]
 
@@ -454,24 +455,25 @@ class PortainerCoordinator(
                     for stack in stacks
                 }
 
-                container_names = [
-                    sanitize_container_name(container.names[0])
-                    for container in containers
-                ]
-                container_inspects = dict(
-                    zip(
-                        container_names,
-                        await asyncio.gather(
-                            *(
-                                self.portainer.inspect_container(
-                                    endpoint.id, container.id
-                                )
-                                for container in containers
-                            )
-                        ),
-                        strict=False,
+                inspects = await asyncio.gather(
+                    *(
+                        self._none_if_gone(
+                            self.portainer.inspect_container(endpoint.id, container.id)
+                        )
+                        for container in containers
                     )
                 )
+                # Containers can be removed or recreated right after they were listed
+                container_inspects = {
+                    sanitize_container_name(container.names[0]): inspect
+                    for container, inspect in zip(containers, inspects, strict=True)
+                    if inspect is not None
+                }
+                containers = [
+                    container
+                    for container in containers
+                    if sanitize_container_name(container.names[0]) in container_inspects
+                ]
                 local_images = dict(
                     zip(
                         container_inspects,
@@ -561,9 +563,11 @@ class PortainerCoordinator(
                             ),
                             await asyncio.gather(
                                 *(
-                                    self.portainer.container_stats(
-                                        endpoint_id=endpoint.id,
-                                        container_id=container.id,
+                                    self._none_if_gone(
+                                        self.portainer.container_stats(
+                                            endpoint_id=endpoint.id,
+                                            container_id=container.id,
+                                        )
                                     )
                                     for container in active_containers
                                 )
@@ -1054,7 +1058,9 @@ class PortainerCoordinator(
         progress = ImagePullProgress()
         try:
             async with asyncio.timeout(DEFAULT_RECREATE_TIMEOUT.total_seconds()):
-                async for event in self.actions.image_pull(endpoint_id, image):
+                async for event in self.actions.image_pull(
+                    endpoint_id, with_tag(image)
+                ):
                     percentage = int(progress.update(event))
                     if on_progress is not None:
                         on_progress(percentage)
@@ -1076,6 +1082,14 @@ class PortainerCoordinator(
             on_progress(100)
         return True
 
+    @staticmethod
+    async def _none_if_gone[T](request: Awaitable[T]) -> T | None:
+        """Await a request about a container, or return None if it no longer exists."""
+        try:
+            return await request
+        except PortainerNotFoundError:
+            return None
+
     async def _get_local_image(
         self, endpoint_id: int, image: str
     ) -> LocalImageInformation:
@@ -1094,9 +1108,14 @@ class PortainerCoordinator(
                 )
                 return local_image
 
-        local_image = await self.portainer.get_image(endpoint_id, image)
+        try:
+            local_image = await self.portainer.get_image(endpoint_id, image)
+        except PortainerNotFoundError:
+            # A container outlives its image when that is removed by force
+            _LOGGER.debug("Image %s is gone from endpoint %d", image, endpoint_id)
+            return LocalImageInformation(id=image)
         self._image_cache[(endpoint_id, image)] = (
-            time.monotonic(),
+            time.time(),
             local_image,
         )
         return local_image

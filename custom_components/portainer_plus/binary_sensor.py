@@ -55,7 +55,8 @@ CONTAINER_SENSORS: tuple[PortainerContainerBinarySensorEntityDescription, ...] =
         key="status",
         translation_key="status",
         state_fn=lambda data: data.container.state == DockerContainerState.RUNNING,
-        supported_fn=lambda data: data.container.state == DockerContainerState.RUNNING,
+        # Stopped containers too, or they'd have no status until the next reload
+        supported_fn=lambda data: True,
         device_class=BinarySensorDeviceClass.RUNNING,
         entity_category=EntityCategory.DIAGNOSTIC,
     ),

@@ -23,6 +23,17 @@ def image_reference(container: DockerContainer, inspect: DockerInspect) -> str |
     return container.image
 
 
+def with_tag(image: str) -> str:
+    """Return an image name with the tag Docker assumes when it has none.
+
+    Docker's command line adds "latest", but its API pulls every tag of the image
+    instead, which can be hundreds of images.
+    """
+    if "@" in image or ":" in image.rpartition("/")[2]:
+        return image
+    return f"{image}:latest"
+
+
 async def async_raise_for_status(response: ClientResponse) -> None:
     """Raise for a failed request, with the reason Portainer or Docker gave.
 

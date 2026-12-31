@@ -7,9 +7,10 @@ from freezegun.api import FrozenDateTimeFactory
 from pyportainer.exceptions import (
     PortainerAuthenticationError,
     PortainerConnectionError,
+    PortainerNotFoundError,
     PortainerTimeoutError,
 )
-from pyportainer.models.docker import EndpointStatus
+from pyportainer.models.docker import DockerContainer, EndpointStatus
 from pyportainer.models.portainer import Endpoint
 import pytest
 from syrupy.assertion import SnapshotAssertion
@@ -17,12 +18,13 @@ from syrupy.assertion import SnapshotAssertion
 from custom_components.portainer_plus.const import DOMAIN
 from custom_components.portainer_plus.coordinator import DEFAULT_SCAN_INTERVAL
 from homeassistant.config_entries import ConfigEntryState
-from homeassistant.const import STATE_UNAVAILABLE, Platform
+from homeassistant.const import STATE_OFF, STATE_ON, STATE_UNAVAILABLE, Platform
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import entity_registry as er
 from homeassistant.util import dt as dt_util
 
 from . import setup_integration
+from .conftest import TEST_CONTAINER_ID
 
 from pytest_homeassistant_custom_component.common import (
     MockConfigEntry,
@@ -153,3 +155,58 @@ async def test_endpoint_timeout_only_marks_that_endpoint_unavailable(
     assert state.state == STATE_UNAVAILABLE
     assert (state := hass.states.get("binary_sensor.my_environment_status"))
     assert state.state != STATE_UNAVAILABLE
+
+
+@pytest.mark.parametrize("gone", ["inspect_container", "container_stats"])
+async def test_container_removed_during_refresh(
+    hass: HomeAssistant,
+    mock_portainer_client: AsyncMock,
+    mock_config_entry: MockConfigEntry,
+    freezer: FrozenDateTimeFactory,
+    gone: str,
+) -> None:
+    """Test a container removed right after it was listed doesn't fail the others."""
+    await setup_integration(hass, mock_config_entry)
+
+    request = getattr(mock_portainer_client, gone)
+    answer = request.return_value
+
+    async def _request(*args: Any, **kwargs: Any) -> Any:
+        if TEST_CONTAINER_ID in (*args, *kwargs.values()):
+            raise PortainerNotFoundError("no such container")
+        return answer
+
+    request.side_effect = _request
+    freezer.tick(DEFAULT_SCAN_INTERVAL)
+    async_fire_time_changed(hass, dt_util.utcnow())
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+    assert (state := hass.states.get("binary_sensor.funny_chatelet_status"))
+    assert state.state == STATE_ON
+    assert (state := hass.states.get("binary_sensor.practical_morse_status"))
+    assert state.state == (
+        STATE_UNAVAILABLE if gone == "inspect_container" else STATE_ON
+    )
+
+
+async def test_stopped_container_has_a_status(
+    hass: HomeAssistant,
+    mock_portainer_client: AsyncMock,
+    mock_config_entry: MockConfigEntry,
+) -> None:
+    """Test a container that is stopped when Home Assistant starts shows as off."""
+    containers = cast(
+        list[dict[str, Any]],
+        load_json_array_fixture("containers.json"),
+    )
+    for container in containers:
+        if "/practical_morse" in container["Names"]:
+            container["State"] = "exited"
+    mock_portainer_client.get_containers.return_value = [
+        DockerContainer.from_dict(container) for container in containers
+    ]
+
+    await setup_integration(hass, mock_config_entry)
+
+    assert (state := hass.states.get("binary_sensor.practical_morse_status"))
+    assert state.state == STATE_OFF
