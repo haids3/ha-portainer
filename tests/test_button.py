@@ -1,6 +1,8 @@
 """Tests for the Portainer button platform."""
 
+import asyncio
 from datetime import timedelta
+from typing import Any
 from unittest.mock import AsyncMock, patch
 
 from pyportainer.exceptions import (
@@ -161,24 +163,39 @@ async def test_buttons_invalid_auth_starts_reauth(
 
 
 @pytest.mark.parametrize(
-    ("action", "client_method"),
+    ("entity_id", "client_method", "arguments", "options"),
     [
-        ("prune", "images_prune"),
+        (
+            "button.my_environment_prune_unused_images",
+            "images_prune",
+            (),
+            {"endpoint_id": 1, "dangling": False, "until": timedelta(0)},
+        ),
+        (
+            "button.my_environment_prune_unused_volumes",
+            "prune_volumes",
+            (1,),
+            {},
+        ),
+        (
+            "button.my_environment_prune_build_cache",
+            "prune_build_cache",
+            (1,),
+            {"all_cache": True},
+        ),
     ],
 )
 async def test_buttons_endpoint(
     hass: HomeAssistant,
     mock_portainer_client: AsyncMock,
     mock_config_entry: MockConfigEntry,
-    action: str,
+    entity_id: str,
     client_method: str,
+    arguments: tuple[int, ...],
+    options: dict[str, Any],
 ) -> None:
     """Test pressing a Portainer endpoint button triggers call."""
     await setup_integration(hass, mock_config_entry)
-
-    entity_id = f"button.my_environment_{action}_unused_images"
-    method_mock = getattr(mock_portainer_client, client_method)
-    pre_calls = len(method_mock.mock_calls)
 
     await hass.services.async_call(
         BUTTON_DOMAIN,
@@ -187,15 +204,64 @@ async def test_buttons_endpoint(
         blocking=True,
     )
 
-    assert len(method_mock.mock_calls) == pre_calls + 1
+    getattr(mock_portainer_client, client_method).assert_called_once_with(
+        *arguments, **options
+    )
 
 
 @pytest.mark.parametrize(
-    ("exception", "client_method"),
+    ("entity_id", "client_method"),
     [
-        (PortainerAuthenticationError("auth"), "images_prune"),
-        (PortainerConnectionError("conn"), "images_prune"),
-        (PortainerTimeoutError("timeout"), "images_prune"),
+        ("button.my_environment_prune_unused_images", "images_prune"),
+        ("button.my_environment_prune_unused_volumes", "prune_volumes"),
+        ("button.my_environment_prune_build_cache", "prune_build_cache"),
+    ],
+)
+async def test_prune_does_not_hold_up_other_buttons(
+    hass: HomeAssistant,
+    mock_portainer_client: AsyncMock,
+    mock_config_entry: MockConfigEntry,
+    entity_id: str,
+    client_method: str,
+) -> None:
+    """Test other buttons work while a prune is running."""
+    await setup_integration(hass, mock_config_entry)
+    prune_started = asyncio.Event()
+    finish_prune = asyncio.Event()
+
+    async def _prune(*args: Any, **kwargs: Any) -> None:
+        prune_started.set()
+        await finish_prune.wait()
+
+    getattr(mock_portainer_client, client_method).side_effect = _prune
+    prune = hass.async_create_task(
+        hass.services.async_call(
+            BUTTON_DOMAIN, SERVICE_PRESS, {ATTR_ENTITY_ID: entity_id}, blocking=True
+        )
+    )
+    try:
+        async with asyncio.timeout(5):
+            await prune_started.wait()
+            await hass.services.async_call(
+                BUTTON_DOMAIN,
+                SERVICE_PRESS,
+                {ATTR_ENTITY_ID: "button.practical_morse_restart_container"},
+                blocking=True,
+            )
+        mock_portainer_client.restart_container.assert_called_once()
+        assert not prune.done()
+    finally:
+        finish_prune.set()
+        await prune
+
+
+@pytest.mark.parametrize(
+    ("exception", "entity_suffix", "client_method"),
+    [
+        (PortainerAuthenticationError("auth"), "prune_unused_images", "images_prune"),
+        (PortainerConnectionError("conn"), "prune_unused_images", "images_prune"),
+        (PortainerTimeoutError("timeout"), "prune_unused_images", "images_prune"),
+        (PortainerTimeoutError("timeout"), "prune_build_cache", "prune_build_cache"),
     ],
 )
 async def test_buttons_endpoints_exceptions(
@@ -203,6 +269,7 @@ async def test_buttons_endpoints_exceptions(
     mock_portainer_client: AsyncMock,
     mock_config_entry: MockConfigEntry,
     exception: Exception,
+    entity_suffix: str,
     client_method: str,
 ) -> None:
     """Test that Portainer buttons, but this time when they will do boom for sure."""
@@ -215,7 +282,7 @@ async def test_buttons_endpoints_exceptions(
         await hass.services.async_call(
             BUTTON_DOMAIN,
             SERVICE_PRESS,
-            {ATTR_ENTITY_ID: "button.my_environment_prune_unused_images"},
+            {ATTR_ENTITY_ID: f"button.my_environment_{entity_suffix}"},
             blocking=True,
         )
 

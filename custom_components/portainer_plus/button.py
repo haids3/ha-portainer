@@ -83,6 +83,16 @@ ENDPOINT_BUTTONS: tuple[PortainerEndpointButtonDescription, ...] = (
             lambda portainer, endpoint_id: portainer.prune_volumes(endpoint_id)
         ),
     ),
+    PortainerEndpointButtonDescription(
+        key="build_cache_prune",
+        translation_key="build_cache_prune",
+        entity_category=EntityCategory.CONFIG,
+        press_action=(
+            lambda portainer, endpoint_id: portainer.prune_build_cache(
+                endpoint_id, all_cache=True
+            )
+        ),
+    ),
 )
 
 CONTAINER_BUTTONS: tuple[PortainerContainerButtonDescription, ...] = (
@@ -263,10 +273,18 @@ class PortainerEndpointButton(PortainerEndpointEntity, PortainerBaseButton):
     entity_description: PortainerEndpointButtonDescription
 
     @override
+    async def async_request_call[_T](self, coro: Coroutine[Any, Any, _T]) -> _T:
+        """Press without waiting for, or holding up, the other buttons.
+
+        They are pressed one at a time, and a prune can take many minutes.
+        """
+        return await coro
+
+    @override
     async def _async_press_call(self) -> None:
         """Call the endpoint button press action."""
         await self.entity_description.press_action(
-            self.coordinator.actions, self.device_id
+            self.coordinator.prunes, self.device_id
         )
 
 

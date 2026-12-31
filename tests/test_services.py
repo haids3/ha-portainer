@@ -1,7 +1,10 @@
 """Test for Portainer services."""
 
+from collections import defaultdict
 from datetime import timedelta
-from unittest.mock import AsyncMock, MagicMock
+from pathlib import Path
+from typing import Any
+from unittest.mock import AsyncMock, MagicMock, patch
 
 from probatio import MultipleInvalid
 from pyportainer import (
@@ -11,6 +14,7 @@ from pyportainer import (
 )
 import pytest
 
+from custom_components import portainer_plus
 from custom_components.portainer_plus.const import DOMAIN
 from custom_components.portainer_plus.services import (
     PortainerService,
@@ -18,14 +22,18 @@ from custom_components.portainer_plus.services import (
     _async_get_device_and_entry,
 )
 from homeassistant.config_entries import SOURCE_REAUTH
-from homeassistant.const import ATTR_DEVICE_ID
+from homeassistant.const import ATTR_DEVICE_ID, ATTR_ENTITY_ID
 from homeassistant.core import Context, HomeAssistant
 from homeassistant.exceptions import (
     HomeAssistantError,
     ServiceValidationError,
     Unauthorized,
 )
-from homeassistant.helpers.device_registry import DeviceRegistry
+from homeassistant.helpers.device_registry import (
+    DeviceRegistry,
+    async_entries_for_config_entry,
+)
+from homeassistant.util.yaml import load_yaml_dict
 
 from . import setup_integration
 from .conftest import TEST_CONTAINER_ID, TEST_CONTAINER_NAME, TEST_ENTRY
@@ -566,3 +574,118 @@ async def test_service_invalid_auth_starts_reauth(
     flows = hass.config_entries.flow.async_progress()
     assert len(flows) == 1
     assert flows[0]["context"]["source"] == SOURCE_REAUTH
+
+
+@pytest.mark.parametrize(
+    ("domain", "service", "entity_id", "client_method", "is_prune"),
+    [
+        (
+            "button",
+            "press",
+            "button.my_environment_prune_unused_images",
+            "images_prune",
+            True,
+        ),
+        (
+            "button",
+            "press",
+            "button.my_environment_prune_unused_volumes",
+            "prune_volumes",
+            True,
+        ),
+        (
+            "button",
+            "press",
+            "button.my_environment_prune_build_cache",
+            "prune_build_cache",
+            True,
+        ),
+        (DOMAIN, PortainerService.PRUNE_IMAGES, None, "images_prune", True),
+        (DOMAIN, PortainerService.PRUNE_BUILD_CACHE, None, "prune_build_cache", True),
+        (
+            "button",
+            "press",
+            "button.practical_morse_restart_container",
+            "restart_container",
+            False,
+        ),
+    ],
+)
+async def test_only_prunes_get_a_long_timeout(
+    hass: HomeAssistant,
+    device_registry: DeviceRegistry,
+    mock_portainer_client: AsyncMock,
+    mock_config_entry: MockConfigEntry,
+    domain: str,
+    service: str,
+    entity_id: str | None,
+    client_method: str,
+    is_prune: bool,
+) -> None:
+    """Test prunes get the time a big clean-up takes, and other actions do not."""
+    used: defaultdict[str, list[dict[str, Any]]] = defaultdict(list)
+
+    class RecordingClient:
+        """Client that records with which settings each method was used."""
+
+        def __init__(self, **settings: Any) -> None:
+            self._settings = settings
+
+        def __getattr__(self, name: str) -> Any:
+            used[name].append(self._settings)
+            return getattr(mock_portainer_client, name)
+
+    with patch("custom_components.portainer_plus.Portainer", RecordingClient):
+        await setup_integration(hass, mock_config_entry)
+    device = device_registry.async_get_device_by_identifier(
+        (DOMAIN, TEST_DEVICE_IDENTIFIER), mock_config_entry.entry_id
+    )
+    assert device is not None
+
+    await hass.services.async_call(
+        domain,
+        service,
+        {ATTR_ENTITY_ID: entity_id} if entity_id else {ATTR_DEVICE_ID: device.id},
+        blocking=True,
+    )
+
+    [settings] = used[client_method]
+    session_limit = settings["session"].timeout.total
+    if is_prune:
+        assert settings["request_timeout"] >= 1800
+        # The session ends a request too, after 5 minutes unless told otherwise
+        assert session_limit >= settings["request_timeout"]
+    else:
+        assert settings["request_timeout"] == 10
+    # A repeated action would do its work twice
+    assert settings["max_retries"] == 0
+
+
+async def test_device_selectors_match_devices(
+    hass: HomeAssistant,
+    device_registry: DeviceRegistry,
+    mock_portainer_client: AsyncMock,
+    mock_config_entry: MockConfigEntry,
+) -> None:
+    """Test the device picker of each action offers this integration's devices."""
+    await setup_integration(hass, mock_config_entry)
+    models = {
+        device.model
+        for device in async_entries_for_config_entry(
+            device_registry, mock_config_entry.entry_id
+        )
+    }
+    services = await hass.async_add_executor_job(
+        load_yaml_dict, str(Path(portainer_plus.__file__).with_name("services.yaml"))
+    )
+
+    selectors = {
+        service: field["selector"]["device"]
+        for service, description in services.items()
+        for field in description["fields"].values()
+        if "device" in field["selector"]
+    }
+    assert set(selectors) == set(PortainerService)
+    for selector in selectors.values():
+        assert selector["integration"] == DOMAIN
+        assert selector["model"] in models

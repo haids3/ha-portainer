@@ -6,7 +6,7 @@ prune_images:
       required: true
       selector:
         device:
-          integration: portainer
+          integration: portainer_plus
           model: Endpoint
     until:
       required: false
@@ -23,7 +23,7 @@ prune_build_cache:
       required: true
       selector:
         device:
-          integration: portainer
+          integration: portainer_plus
           model: Endpoint
     all:
       required: false
@@ -41,7 +41,7 @@ recreate_container:
       required: true
       selector:
         device:
-          integration: portainer
+          integration: portainer_plus
           model: Container
     timeout:
       required: false

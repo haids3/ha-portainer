@@ -130,7 +130,7 @@ async def prune_images(call: ServiceCall) -> None:
     endpoint_id = _async_get_endpoint_id(device, config_entry)
 
     await coordinator.async_call_portainer(
-        coordinator.actions.images_prune(
+        coordinator.prunes.images_prune(
             endpoint_id=endpoint_id,
             until=call.data.get(PortainerServiceArgument.UNTIL),
             dangling=call.data.get(PortainerServiceArgument.DANGLING, False),
@@ -145,7 +145,7 @@ async def prune_build_cache(call: ServiceCall) -> None:
     endpoint_id = _async_get_endpoint_id(device, config_entry)
 
     await coordinator.async_call_portainer(
-        coordinator.actions.prune_build_cache(
+        coordinator.prunes.prune_build_cache(
             endpoint_id,
             all_cache=call.data[PortainerServiceArgument.ALL],
             until=call.data.get(PortainerServiceArgument.UNTIL),

@@ -335,12 +335,15 @@ class PortainerCoordinator(
         config_entry: PortainerConfigEntry,
         portainer: Portainer,
         actions: Portainer | None = None,
+        prunes: Portainer | None = None,
     ) -> None:
         """Initialize."""
         super().__init__(hass, config_entry, portainer)
         # For actions, whose failed requests must not be repeated: each retry of a
         # recreate stops and restarts the container again
         self.actions = actions or portainer
+        # For prunes, which can take many minutes to answer
+        self.prunes = prunes or self.actions
         self._image_cache: dict[
             tuple[int, str], tuple[float, LocalImageInformation]
         ] = {}

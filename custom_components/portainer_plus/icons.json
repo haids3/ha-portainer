@@ -1,6 +1,9 @@
 {
   "entity": {
     "button": {
+      "build_cache_prune": {
+        "default": "mdi:delete-sweep"
+      },
       "kill_container": {
         "default": "mdi:cog-stop"
       },

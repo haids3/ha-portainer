@@ -4,6 +4,7 @@ from datetime import timedelta
 import logging
 from typing import TYPE_CHECKING
 
+from aiohttp import ClientTimeout
 from pyportainer import Portainer, PortainerImageWatcher
 from pyportainer.exceptions import PortainerError
 
@@ -50,6 +51,10 @@ type PortainerConfigEntry = ConfigEntry[PortainerCoordinator]
 
 _LOGGER = logging.getLogger(__name__)
 
+# Docker only answers a prune once everything is removed, and stops removing when
+# the request is cut off
+PRUNE_TIMEOUT = timedelta(minutes=30).total_seconds()
+
 
 async def async_setup_entry(hass: HomeAssistant, entry: PortainerConfigEntry) -> bool:
     """Set up Portainer from a config entry."""
@@ -76,7 +81,22 @@ async def async_setup_entry(hass: HomeAssistant, entry: PortainerConfigEntry) ->
         request_timeout=10,
         max_retries=0,
     )
-    coordinator = PortainerCoordinator(hass, entry, client, actions_client)
+    prune_client = Portainer(
+        api_url=entry.data[CONF_URL],
+        api_key=entry.data[CONF_API_TOKEN],
+        # The other session ends every request after 5 minutes, aiohttp's default
+        session=async_create_clientsession(
+            hass=hass,
+            verify_ssl=entry.data[CONF_VERIFY_SSL],
+            raise_for_status=async_raise_for_status,
+            timeout=ClientTimeout(total=PRUNE_TIMEOUT, sock_connect=30),
+        ),
+        request_timeout=PRUNE_TIMEOUT,
+        max_retries=0,
+    )
+    coordinator = PortainerCoordinator(
+        hass, entry, client, actions_client, prune_client
+    )
     coordinator.watcher = watcher
     await coordinator.async_config_entry_first_refresh()
 

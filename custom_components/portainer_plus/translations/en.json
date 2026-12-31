@@ -64,6 +64,9 @@
       }
     },
     "button": {
+      "build_cache_prune": {
+        "name": "Prune build cache"
+      },
       "images_prune": {
         "name": "Prune unused images"
       },
