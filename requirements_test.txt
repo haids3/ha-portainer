@@ -1,2 +1,3 @@
 pytest-homeassistant-custom-component==0.13.375
 pyportainer==1.0.49
+habluetooth==7.1.2
