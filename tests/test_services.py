@@ -609,9 +609,17 @@ async def test_service_invalid_auth_starts_reauth(
             "restart_container",
             False,
         ),
+        (
+            "button",
+            "press",
+            "button.practical_morse_recreate_container",
+            "container_recreate",
+            False,
+        ),
+        ("button", "press", "button.webstack_update_stack", "update_stack", False),
     ],
 )
-async def test_only_prunes_get_a_long_timeout(
+async def test_action_timeouts(
     hass: HomeAssistant,
     device_registry: DeviceRegistry,
     mock_portainer_client: AsyncMock,
@@ -622,7 +630,7 @@ async def test_only_prunes_get_a_long_timeout(
     client_method: str,
     is_prune: bool,
 ) -> None:
-    """Test prunes get the time a big clean-up takes, and other actions do not."""
+    """Test only prunes get a long default timeout, and no action is cut off early."""
     used: defaultdict[str, list[dict[str, Any]]] = defaultdict(list)
 
     class RecordingClient:
@@ -650,13 +658,10 @@ async def test_only_prunes_get_a_long_timeout(
     )
 
     [settings] = used[client_method]
-    session_limit = settings["session"].timeout.total
-    if is_prune:
-        assert settings["request_timeout"] >= 1800
-        # The session ends a request too, after 5 minutes unless told otherwise
-        assert session_limit >= settings["request_timeout"]
-    else:
-        assert settings["request_timeout"] == 10
+    assert settings["request_timeout"] == (1800 if is_prune else 10)
+    # The session ends a request too, after 5 minutes unless told otherwise. Updating
+    # a stack and recreating a container ask for longer than that
+    assert settings["session"].timeout.total is None
     # A repeated action would do its work twice
     assert settings["max_retries"] == 0
 

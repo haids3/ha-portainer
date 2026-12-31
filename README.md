@@ -36,6 +36,8 @@ It adds:
 - **Pruning gets up to 30 minutes.** Docker stops removing images as soon as the
   request is cut off, and the built-in integration does that after 10 seconds.
   Other buttons keep working in the meantime.
+- **Updating a stack and recreating a container get their full 10 minutes.** The
+  built-in integration cuts them off after 5.
 - **A button to prune the build cache**, next to the ones for unused images and
   volumes on each endpoint. It clears all build cache that is not in use, so the
   next image you build on that server takes longer.

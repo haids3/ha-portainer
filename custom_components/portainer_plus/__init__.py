@@ -74,23 +74,26 @@ async def async_setup_entry(hass: HomeAssistant, entry: PortainerConfigEntry) ->
     )
     watcher = PortainerImageWatcher(client, interval=timedelta(hours=24))
 
+    # aiohttp ends every request after 5 minutes by default, but updating a stack,
+    # recreating a container and pruning can take longer. The client still limits
+    # how long it waits for the answer to each request
+    actions_session = async_create_clientsession(
+        hass=hass,
+        verify_ssl=entry.data[CONF_VERIFY_SSL],
+        raise_for_status=async_raise_for_status,
+        timeout=ClientTimeout(total=None, sock_connect=30),
+    )
     actions_client = Portainer(
         api_url=entry.data[CONF_URL],
         api_key=entry.data[CONF_API_TOKEN],
-        session=session,
+        session=actions_session,
         request_timeout=10,
         max_retries=0,
     )
     prune_client = Portainer(
         api_url=entry.data[CONF_URL],
         api_key=entry.data[CONF_API_TOKEN],
-        # The other session ends every request after 5 minutes, aiohttp's default
-        session=async_create_clientsession(
-            hass=hass,
-            verify_ssl=entry.data[CONF_VERIFY_SSL],
-            raise_for_status=async_raise_for_status,
-            timeout=ClientTimeout(total=PRUNE_TIMEOUT, sock_connect=30),
-        ),
+        session=actions_session,
         request_timeout=PRUNE_TIMEOUT,
         max_retries=0,
     )
